@@ -100,6 +100,23 @@ Then ask:
 
 Setup is per user/profile, not per project. You do not need to sign in again each session or reinstall skills when the catalog changes; already-loaded instructions stay on their selected revision for the current task.
 
+## Optional: list and run skills with `/hr-skills`
+
+The [OMP extension](omp/hr-skills.ts) adds a `/hr-skills` command and shows the model the skill names and descriptions. It uses your existing `hr-skills` connection from step 2, so it needs no extra login. It works with or without the step 3 bootstrap.
+
+```bash
+mkdir -p ~/.omp/agent/extensions
+curl -fsSL https://raw.githubusercontent.com/cymkd-simakovicveljko/hr-skills/main/omp/hr-skills.ts \
+  -o ~/.omp/agent/extensions/hr-skills.ts
+```
+
+Start a new OMP session, then:
+
+- `/hr-skills` opens a searchable list. Enter loads the selected skill.
+- `/hr-skills blast-radius check my login change` runs one skill on a task.
+
+The list adds about 3,000 tokens to the context of every main session. To remove it, delete the file and start a new session. To update it, run the `curl` command again.
+
 ## If something fails
 
 - **Signed in, but no catalog access:** confirm you used your `recombo.ai` Google account, then ask an administrator to check the service's workspace-wide catalog policy. Individual grants are not required.
