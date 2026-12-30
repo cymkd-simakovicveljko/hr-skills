@@ -8,6 +8,8 @@ const TIMEOUT_MS = 5000;
 
 interface Skill {
 	name: string;
+	qualifiedName: string;
+	selector: string;
 	description: string;
 	uri: string;
 	manual: boolean;
@@ -48,13 +50,22 @@ async function fetchSkills(): Promise<Skill[]> {
 		"skills/list",
 		{},
 	);
+	const byName = Map.groupBy(skills, s => s.frontmatter.name);
 	return skills
-		.map(({ uri, frontmatter }) => ({
-			name: String(frontmatter.name),
-			description: String(frontmatter.description),
-			uri,
-			manual: frontmatter["disable-model-invocation"] === true,
-		}))
+		.map(({ uri, frontmatter }) => {
+			const name = String(frontmatter.name);
+			// skill://<catalog>/<revision>/<path>/SKILL.md — keep the path escaped for command input.
+			const [, , catalog, , ...path] = uri.split("/");
+			const qualifiedName = `${catalog}/${path.slice(0, -1).join("/")}`;
+			return {
+				name,
+				qualifiedName,
+				selector: byName.get(frontmatter.name)!.length > 1 ? qualifiedName : name,
+				description: String(frontmatter.description),
+				uri,
+				manual: frontmatter["disable-model-invocation"] === true,
+			};
+		})
 		.sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -132,24 +143,28 @@ export default function (pi: ExtensionAPI) {
 		description: "List the company skills, or run one: /hr-skills <name> [task]",
 		getArgumentCompletions: prefix =>
 			known
-				.filter(s => s.name.startsWith(prefix))
-				.map(s => ({ value: `${s.name} `, label: s.name, description: s.description })),
+				.filter(s => s.name.startsWith(prefix) || s.selector.startsWith(prefix))
+				.map(s => ({ value: `${s.selector} `, label: s.selector, description: s.description })),
 		handler: async (args, ctx) => {
 			const skills = (await listing) ?? (await refresh(ctx));
 			if (!skills) return;
 
 			const [, name = "", rest = ""] = args.trim().match(/^(\S+)\s*([\s\S]*)$/) ?? [];
-			let skill = skills.find(s => s.name === name);
-			// Without a known name the whole text is the task, so nothing the user typed is lost.
-			const task = skill ? rest : args.trim();
+			const matches = skills.filter(s => s.name === name || s.qualifiedName === name);
+			// Only an unknown name is part of the task.
+			const task = matches.length ? rest : args.trim();
+			let skill = matches.length === 1 ? matches[0] : undefined;
 			if (!skill) {
-				const title = name ? `No skill "${name}". HR skills (${skills.length})` : `HR skills (${skills.length})`;
-				// omp's select does not draw descriptions in a long list, so they go in the row.
-				const nameWidth = Math.max(...skills.map(s => s.name.length)) + 2;
+				const choices = matches.length ? matches : skills;
+				const title = matches.length
+					? `Choose "${name}"`
+					: `${name ? `No skill "${name}". ` : ""}HR skills (${skills.length})`;
+				// OMP returns the row text. Keep the whole selector unique even on narrow terminals.
+				const nameWidth = Math.max(...choices.map(s => s.selector.length)) + 2;
 				const rowWidth = Math.max(nameWidth, (process.stdout.columns ?? 100) - 12);
-				const rows = skills.map(s => (s.name.padEnd(nameWidth) + s.description).slice(0, rowWidth).trimEnd());
+				const rows = choices.map(s => (s.selector.padEnd(nameWidth) + s.description).slice(0, rowWidth).trimEnd());
 				const picked = await ctx.ui.select(title, rows);
-				skill = picked === undefined ? undefined : skills[rows.indexOf(picked)];
+				skill = picked === undefined ? undefined : choices[rows.indexOf(picked)];
 				if (!skill) return;
 			}
 
@@ -160,7 +175,12 @@ export default function (pi: ExtensionAPI) {
 						customType: "skill-prompt", // omp's own type: drawn as a skill card, not as the full text
 						content: skillMessage(skill, loaded, task),
 						display: true,
-						details: { name: skill.name, path: loaded.uri, args: task || undefined },
+						details: {
+							name: skill.name,
+							path: loaded.uri,
+							args: task || undefined,
+							prompt: `/hr-skills ${skill.selector}${task ? ` ${task}` : ""}`,
+						},
 						attribution: "user",
 					},
 					{ triggerTurn: true },
